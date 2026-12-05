@@ -26,7 +26,10 @@ how many games to list by maximising the expected checker score.
 The estimate is a logistic regression fitted on the 12 public practice
 snapshots (p01-p12, 2,325 eligible games, 68 breakouts), with two
 sub-models: new launches (days_since_release <= 4) behave differently
-from older games, so they get their own weights.
+from older games, so they get their own weights. A launch's level is the
+median of its at most 4 days, capped at 1500/day: across the 12 practice
+snapshots, 18 launches above 1500 never broke out, so the cap stops a
+launch-day burst from buying a breakout.
 
 Features, per game (all computed from the snapshot only):
   * spike-aware level L. The raw recent level is fooled by one-day spikes
@@ -66,7 +69,7 @@ Grader (written before the code): per test, score = sum over picks of
 max(#picks, #breakouts capped at 10). Bars are 0.2/0.4/0.6 on breakout
 weeks; a no-breakout week passes only with an empty list. Dev result
 with this exact model and rule on the 13 public examples: 84/100
-(p01, p03-p05, p07-p12 and ex1 pass; p02 and p06 miss at 0.28-0.30,
+(p01, p03-p05, p07-p12 and ex1 pass; p02 misses at 0.30 and p06 at 0.29,
 both on breakouts the snapshot cannot separate from look-alikes).
 """
 
@@ -101,6 +104,13 @@ MATURE_SD = [1.0, 1.6883656621805203, 0.5229010108071808, 0.6182862347215345,
              0.4904336844175966, 0.1623950816348501]
 # New launches (days_since_release <= 4), 7 features:
 #   [1, log level, log favr, log sess, drift, log need - log level, log age]
+# Launch level cap: a launch's level is the median of at most 4 days, and
+# a median above ~1500/day is a launch-day burst, not a sustained level --
+# across the 12 practice snapshots, 18 launches had level > 1500 and
+# zero of them broke out (their 30-day totals topped out at ~81k, most
+# under 50k). The cap winsorizes that unreliable tail instead of letting
+# the fitted log-level weight reward it.
+LAUNCH_LEVEL_CAP = 1500.0
 LAUNCH_W = [-3.8975847610347407, 0.4590905447041016, 0.6899319432565235,
             0.4442048419047411, 1.0123118049478557, -0.39766518267311757,
             -0.29816247331354473]
@@ -149,7 +159,9 @@ def _features(game, drift):
     last1 = active[-1]
     if age <= 4:
         kind = "launch"
-        level = _median(active)
+        # A 1-4 day median is a noisy level; cap the launch burst (see
+        # LAUNCH_LEVEL_CAP) so a huge first days cannot buy a breakout.
+        level = min(_median(active), LAUNCH_LEVEL_CAP)
     elif jump > 8.0 and last1 < 0.85 * recent3:
         kind = "spike"          # huge jump already fading: back to baseline
         level = baseline
